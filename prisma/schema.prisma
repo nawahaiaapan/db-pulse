@@ -1,0 +1,233 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Looking for ways to speed up your queries, or scale easily with your serverless or edge functions?
+// Try Prisma Accelerate: https://pris.ly/cli/accelerate-init
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  USER
+  ADMIN
+}
+
+enum ConnectionStatus {
+  UNKNOWN
+  CONNECTING
+  HEALTHY
+  DEGRADED
+  OFFLINE
+}
+
+enum SslMode {
+  DISABLE
+  PREFER
+  REQUIRE
+  VERIFY_CA
+  VERIFY_FULL
+}
+
+enum QueryStatus {
+  SUCCESS
+  ERROR
+  TIMEOUT
+  BLOCKED
+}
+
+enum AlertSeverity {
+  INFO
+  WARNING
+  CRITICAL
+}
+
+enum AlertStatus {
+  OPEN
+  ACKNOWLEDGED
+  RESOLVED
+}
+
+enum ChatRole {
+  USER
+  ASSISTANT
+  SYSTEM
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  name         String?
+  passwordHash String
+  image        String?
+  role         UserRole @default(USER)
+  settings     Json?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  connections DatabaseConnection[]
+  queryLogs   QueryLog[]
+  alerts      Alert[]
+  aiReports   AIReport[]
+  chatSessions ChatSession[]
+
+  @@index([role])
+  @@map("users")
+}
+
+model DatabaseConnection {
+  id             String           @id @default(cuid())
+  userId         String
+  name           String
+  host           String
+  port           Int              @default(5432)
+  databaseName   String
+  username       String
+  encryptedCredentials String
+  sslMode        SslMode          @default(PREFER)
+  status         ConnectionStatus @default(UNKNOWN)
+  isEnabled      Boolean          @default(true)
+  lastCheckedAt  DateTime?
+  connectionError String?
+  thresholdConfig Json?
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  user            User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  metrics         MonitoringMetric[]
+  queryLogs       QueryLog[]
+  alerts          Alert[]
+  aiReports       AIReport[]
+  chatSessions    ChatSession[]
+
+  @@index([userId, status])
+  @@index([isEnabled, status])
+  @@map("database_connections")
+}
+
+model MonitoringMetric {
+  id                   String   @id @default(cuid())
+  connectionId         String
+  collectedAt          DateTime @default(now())
+  activeConnections    Int
+  maxConnections       Int
+  databaseSizeBytes    BigInt
+  commits              BigInt
+  rollbacks            BigInt
+  transactionsPerSecond Float
+  cacheHitRatio        Float
+  uptimeSeconds        BigInt?
+  longRunningQueries   Int      @default(0)
+  waitingConnections   Int      @default(0)
+  metricsJson          Json?
+  createdAt            DateTime @default(now())
+
+  connection DatabaseConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@index([connectionId, collectedAt])
+  @@map("monitoring_metrics")
+}
+
+model QueryLog {
+  id            String      @id @default(cuid())
+  userId        String
+  connectionId  String
+  sqlText       String
+  status        QueryStatus
+  executionTimeMs Float
+  rowsReturned  Int         @default(0)
+  errorCode     String?
+  errorMessage  String?
+  explainPlan   Json?
+  createdAt     DateTime    @default(now())
+
+  user       User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  connection DatabaseConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@index([connectionId, createdAt])
+  @@index([userId, createdAt])
+  @@index([status, createdAt])
+  @@map("query_logs")
+}
+
+model Alert {
+  id           String       @id @default(cuid())
+  userId       String
+  connectionId String
+  title        String
+  message      String
+  severity     AlertSeverity
+  status       AlertStatus  @default(OPEN)
+  metricKey    String?
+  metricValue  Float?
+  thresholdValue Float?
+  acknowledgedAt DateTime?
+  resolvedAt   DateTime?
+  cooldownUntil DateTime?
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  user       User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  connection DatabaseConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@index([connectionId, status, createdAt])
+  @@index([userId, status, createdAt])
+  @@index([metricKey, cooldownUntil])
+  @@map("alerts")
+}
+
+model AIReport {
+  id            String   @id @default(cuid())
+  userId        String
+  connectionId  String
+  title         String
+  summary       String
+  recommendations Json
+  healthScore   Int?
+  structuredData Json?
+  generatedAt   DateTime @default(now())
+  createdAt     DateTime @default(now())
+
+  user       User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  connection DatabaseConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@index([connectionId, generatedAt])
+  @@index([userId, generatedAt])
+  @@map("ai_reports")
+}
+
+model ChatSession {
+  id           String   @id @default(cuid())
+  userId       String
+  connectionId String?
+  title        String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  user       User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  connection DatabaseConnection? @relation(fields: [connectionId], references: [id], onDelete: SetNull)
+  messages   ChatMessage[]
+
+  @@index([userId, updatedAt])
+  @@index([connectionId, updatedAt])
+  @@map("chat_sessions")
+}
+
+model ChatMessage {
+  id        String   @id @default(cuid())
+  sessionId String
+  role      ChatRole
+  content   String
+  contextJson Json?
+  createdAt DateTime @default(now())
+
+  session ChatSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId, createdAt])
+  @@map("chat_messages")
+}
